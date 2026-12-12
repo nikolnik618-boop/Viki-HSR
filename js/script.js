@@ -1,8 +1,11 @@
 const appState = {
   data: null,
+  dataPromise: null,
   team: getStoredTeam(),
   favorites: getStoredFavorites(),
-  searchIndex: []
+  searchIndex: null,
+  searchIndexPromise: null,
+  entityDetailsPromise: null
 };
 
 function normalizeTeam(team) {
@@ -182,6 +185,14 @@ function escapeHtml(value) {
   })[character]);
 }
 
+function getWebpImagePath(imagePath) {
+  return imagePath.replace(/\.png$/i, '.webp');
+}
+
+function renderEntityImage(imagePath, altText, loading = 'lazy') {
+  return `<img src="${escapeHtml(getWebpImagePath(imagePath))}" data-fallback-src="${escapeHtml(imagePath)}" alt="${escapeHtml(altText)}" loading="${loading}" decoding="async" />`;
+}
+
 function getEntity(kind, id) {
   const collections = {
     character: appState.data.characters,
@@ -247,25 +258,6 @@ function setupGlobalLayout() {
     brand.append(logoLink);
   });
 
-  document.querySelectorAll('img').forEach((image) => {
-    image.addEventListener('error', () => {
-      if (image.dataset.fallbackApplied) return;
-      image.dataset.fallbackApplied = 'true';
-      image.removeAttribute('srcset');
-      image.src = 'assets/images/logo.png';
-      image.classList.add('image-fallback');
-    }, { once: true });
-  });
-
-  document.addEventListener('error', (event) => {
-    const image = event.target;
-    if (!(image instanceof HTMLImageElement) || image.dataset.fallbackApplied) return;
-    image.dataset.fallbackApplied = 'true';
-    image.removeAttribute('srcset');
-    image.src = 'assets/images/logo.png';
-    image.classList.add('image-fallback');
-  }, true);
-
   const nav = document.querySelector('.nav-menu');
   if (nav) {
     const currentPage = document.body.dataset.page;
@@ -329,12 +321,29 @@ function setupGlobalLayout() {
 }
 
 function buildSearchIndex() {
+  if (appState.searchIndex) return appState.searchIndex;
+
   appState.searchIndex = [
     ...appState.data.characters.map((item) => ({ kind: 'character', item, name: getDisplayCharacterName(item), category: 'Персонажи', terms: `${item.name} ${item.localizedName || ''} ${item.description || ''} ${getLocalizedPath(item.path)} ${getLocalizedElement(item.element)}` })),
     ...appState.data.lightCones.map((item) => ({ kind: 'lightcone', item, name: getEntityName('lightcone', item), category: 'Световые конусы', terms: `${item.name} ${item.localizedName || ''} ${item.description || ''} ${item.localizedDescription || ''} ${getLocalizedPath(item.path)}` })),
     ...appState.data.relicSets.map((item) => ({ kind: 'relic', item, name: getEntityName('relic', item), category: 'Реликвии', terms: `${item.name} ${item.localizedName || ''} ${item.bonus || ''} ${(item.localizedBonuses || []).join(' ')}` }))
   ].map((entry) => ({ ...entry, searchable: `${entry.name} ${entry.terms}`.toLocaleLowerCase('ru') }));
-  updateFavoritesCount();
+  return appState.searchIndex;
+}
+
+function ensureSearchIndex() {
+  if (appState.searchIndex) return Promise.resolve(appState.searchIndex);
+
+  if (!appState.searchIndexPromise) {
+    appState.searchIndexPromise = loadData()
+      .then(buildSearchIndex)
+      .catch((error) => {
+        appState.searchIndexPromise = null;
+        throw error;
+      });
+  }
+
+  return appState.searchIndexPromise;
 }
 
 function updateFavoritesCount() {
@@ -347,7 +356,7 @@ function setupGlobalSearch() {
   const results = document.getElementById('global-search-results');
   if (!input || !results) return;
 
-  input.addEventListener('input', () => {
+  input.addEventListener('input', async () => {
     const query = input.value.trim().toLocaleLowerCase('ru');
     if (!query) {
       results.hidden = true;
@@ -356,26 +365,36 @@ function setupGlobalSearch() {
       return;
     }
 
-    const matches = [];
-    for (const entry of appState.searchIndex) {
-      if (entry.searchable.includes(query)) matches.push(entry);
-      if (matches.length === 8) break;
-    }
-
-    if (!matches.length) {
-      results.innerHTML = '<p class="search-empty">Ничего не найдено. Попробуйте другой запрос.</p>';
-    } else {
-      results.innerHTML = matches.map((entry) => `
-        <a class="search-result" role="option" href="${getDetailUrl(entry.kind, entry.item.id)}">
-          <span class="search-result-category">${entry.category}</span>
-          <strong>${escapeHtml(entry.name)}</strong>
-          <span>${escapeHtml(entry.kind === 'character' ? `${getLocalizedPath(entry.item.path)} · ${getLocalizedElement(entry.item.element)}` : entry.kind === 'lightcone' ? getLocalizedPath(entry.item.path) : 'Набор')}</span>
-        </a>
-      `).join('');
-    }
-
+    results.innerHTML = '<p class="search-empty">Загрузка поиска…</p>';
     results.hidden = false;
     input.setAttribute('aria-expanded', 'true');
+
+    try {
+      const searchIndex = await ensureSearchIndex();
+      if (results.hidden || input.value.trim().toLocaleLowerCase('ru') !== query) return;
+
+      const matches = [];
+      for (const entry of searchIndex) {
+        if (entry.searchable.includes(query)) matches.push(entry);
+        if (matches.length === 8) break;
+      }
+
+      if (!matches.length) {
+        results.innerHTML = '<p class="search-empty">Ничего не найдено. Попробуйте другой запрос.</p>';
+      } else {
+        results.innerHTML = matches.map((entry) => `
+          <a class="search-result" role="option" href="${getDetailUrl(entry.kind, entry.item.id)}">
+            <span class="search-result-category">${entry.category}</span>
+            <strong>${escapeHtml(entry.name)}</strong>
+            <span>${escapeHtml(entry.kind === 'character' ? `${getLocalizedPath(entry.item.path)} · ${getLocalizedElement(entry.item.element)}` : entry.kind === 'lightcone' ? getLocalizedPath(entry.item.path) : 'Набор')}</span>
+          </a>
+        `).join('');
+      }
+    } catch (error) {
+      console.error(error);
+      if (results.hidden || input.value.trim().toLocaleLowerCase('ru') !== query) return;
+      results.innerHTML = '<p class="search-empty">Не удалось загрузить данные для поиска. Попробуйте ещё раз.</p>';
+    }
   });
 
   input.addEventListener('keydown', (event) => {
@@ -405,22 +424,37 @@ function setActiveNav() {
 async function loadData() {
   if (appState.data) return appState.data;
 
-  const response = await fetch('data/data.json');
+  if (!appState.dataPromise) {
+    appState.dataPromise = fetch('data/data.json', { cache: 'no-cache' }).then(async (response) => {
+      if (!response.ok) {
+        throw new Error('Массив данных не загрузился');
+      }
 
-  if (!response.ok) {
-    throw new Error('Массив данных не загрузился');
+      appState.data = await response.json();
+      return appState.data;
+    }).catch((error) => {
+      appState.dataPromise = null;
+      throw error;
+    });
   }
 
-  appState.data = await response.json();
-  return appState.data;
+  return appState.dataPromise;
 }
 
 async function loadEntityDetails() {
-  const response = await fetch('data/entity-details.json', { cache: 'no-cache' });
-  if (!response.ok) {
-    throw new Error('Не удалось загрузить подробные данные StarRailRes.');
+  if (!appState.entityDetailsPromise) {
+    appState.entityDetailsPromise = fetch('data/entity-details.json', { cache: 'no-cache' }).then(async (response) => {
+      if (!response.ok) {
+        throw new Error('Не удалось загрузить подробные данные StarRailRes.');
+      }
+      return response.json();
+    }).catch((error) => {
+      appState.entityDetailsPromise = null;
+      throw error;
+    });
   }
-  return response.json();
+
+  return appState.entityDetailsPromise;
 }
 
 function renderCatalogCard(kind, item) {
@@ -443,7 +477,7 @@ function renderCatalogCard(kind, item) {
     <article class="result-card catalog-card" data-kind="${kind}" data-id="${escapeHtml(item.id)}" tabindex="0" aria-label="${name} — подробнее">
       <div class="media">
         <a class="card-image-link" href="${detailUrl}" aria-label="Подробнее: ${name}">
-          <img src="${escapeHtml(item.image)}" alt="${name}" loading="lazy" />
+          ${renderEntityImage(item.image, getEntityName(kind, item))}
         </a>
         ${renderFavoriteButton(kind, item)}
       </div>
@@ -664,7 +698,7 @@ function renderDetailRecords(records, kind) {
     const description = formatSourceDescription(record.description);
     return `
       <article class="detail-record">
-        ${record.icon ? `<img class="detail-record-icon" src="${getSourceIcon(record.icon)}" alt="" loading="lazy" />` : ''}
+        ${record.icon ? `<img class="detail-record-icon" src="${getSourceIcon(record.icon)}" alt="" loading="lazy" decoding="async" />` : ''}
         <div>
           <div class="detail-record-heading">
             ${kind === 'eidolon' && record.rank ? `<span class="meta-badge">Эйдолон ${record.rank}</span>` : ''}
@@ -712,7 +746,7 @@ async function renderDetailPage() {
   const overview = kind === 'character'
     ? `
       <div class="detail-hero">
-        <div class="detail-art"><img src="${escapeHtml(item.image)}" alt="${headingTitle}" /></div>
+        <div class="detail-art">${renderEntityImage(item.image, title, 'eager')}</div>
         <div class="detail-summary">
           <p class="eyebrow">Профиль персонажа</p>
           <h2>${headingTitle}</h2>
@@ -731,18 +765,18 @@ async function renderDetailPage() {
     : kind === 'lightcone'
       ? `
         <div class="detail-hero detail-hero-compact">
-          <div class="detail-art"><img src="${escapeHtml(item.image)}" alt="${headingTitle}" /></div>
+          <div class="detail-art">${renderEntityImage(item.image, title, 'eager')}</div>
           <div class="detail-summary"><p class="eyebrow">Световой конус</p><h2>${headingTitle}</h2>${canonicalName !== title ? `<p class="detail-alias">${escapeHtml(canonicalName)}</p>` : ''}<div class="detail-badges"><span class="meta-badge">${formatRarity(item.rarity)}</span><span class="tag"><span class="tag-icon"><img src="${getPathIcon(item.path)}" alt="" /></span>${normalizePath(item.path)}</span></div>${renderFavoriteButton(kind, item)}</div>
         </div>
         <section class="detail-section"><h3>Описание</h3><p class="detail-long-text">${escapeHtml(translatedDescription || 'Описание в доступных данных не представлено.').replace(/\n/g, '<br>')}</p></section>
       `
       : `
         <div class="detail-hero detail-hero-compact">
-          <div class="detail-art"><img src="${escapeHtml(item.image)}" alt="${headingTitle}" /></div>
+          <div class="detail-art">${renderEntityImage(item.image, title, 'eager')}</div>
           <div class="detail-summary"><p class="eyebrow">Комплект реликвий</p><h2>${headingTitle}</h2>${canonicalName !== title ? `<p class="detail-alias">${escapeHtml(canonicalName)}</p>` : ''}<div class="detail-badges"><span class="meta-badge">Набор реликвий</span></div>${renderFavoriteButton(kind, item)}</div>
         </div>
         <section class="detail-section"><h3>Бонусы комплекта</h3>${source?.bonuses?.length ? `<ul class="bonus-list">${source.bonuses.map((bonus) => `<li><span>${escapeHtml(bonus)}</span></li>`).join('')}</ul>` : `<p class="detail-unavailable">Бонусы в доступных данных StarRailRes не указаны.</p>`}</section>
-        ${source?.pieces?.length ? `<section class="detail-section"><h3>Предметы комплекта</h3><div class="relic-piece-grid">${source.pieces.map((piece) => `<article class="relic-piece">${piece.icon ? `<img src="${getSourceIcon(piece.icon)}" alt="" loading="lazy" />` : ''}<div><strong>${escapeHtml(piece.name)}</strong>${piece.rarities?.length ? `<span>Редкость: ${piece.rarities.map(formatRarity).join(' · ')}</span>` : ''}</div></article>`).join('')}</div></section>` : ''}
+        ${source?.pieces?.length ? `<section class="detail-section"><h3>Предметы комплекта</h3><div class="relic-piece-grid">${source.pieces.map((piece) => `<article class="relic-piece">${piece.icon ? `<img src="${getSourceIcon(piece.icon)}" alt="" loading="lazy" decoding="async" />` : ''}<div><strong>${escapeHtml(piece.name)}</strong>${piece.rarities?.length ? `<span>Редкость: ${piece.rarities.map(formatRarity).join(' · ')}</span>` : ''}</div></article>`).join('')}</div></section>` : ''}
       `;
 
   const hasCharacterDetails = kind === 'character';
@@ -831,7 +865,7 @@ function renderAvailableCharacters(searchValue = '') {
           draggable="true"
           aria-label="Добавить ${getDisplayCharacterName(character)} в команду"
         >
-          <img src="${character.image}" alt="${getDisplayCharacterName(character)}" loading="lazy" />
+          ${renderEntityImage(character.image, getDisplayCharacterName(character))}
           <span>
             <span class="name">${getDisplayCharacterName(character)}</span>
             <span class="meta">${getLocalizedElement(character.element)} · ${getLocalizedPath(character.path)}</span>
@@ -864,7 +898,7 @@ function renderTeamBuilder() {
       return `
         <div class="team-slot is-filled" data-index="${index}" tabindex="0" aria-label="Слот ${index + 1} заполнен ${getDisplayCharacterName(character)}">
           <div class="slot-info">
-            <img src="${character.image}" alt="${getDisplayCharacterName(character)}" />
+            ${renderEntityImage(character.image, getDisplayCharacterName(character), 'eager')}
             <div>
               <strong>${getDisplayCharacterName(character)}</strong>
               <div class="meta-pill">${getLocalizedPath(character.path)}</div>
@@ -1094,37 +1128,34 @@ function setupFeedbackForm() {
 async function initPage() {
   setupGlobalLayout();
   setActiveNav();
+  updateFavoritesCount();
+  setupGlobalSearch();
   setupFavoriteInteractions();
   setupCatalogCardInteractions();
   window.__hsrReady = false;
+  const page = document.body.dataset.page;
 
   try {
-    await loadData();
+    if (!['about', 'feedback'].includes(page)) {
+      await loadData();
+    }
   } catch (error) {
     console.error(error);
-    const page = document.body.dataset.page;
     const message = document.createElement('div');
     message.className = 'status-box error';
     message.textContent = 'Не удалось загрузить данные.';
-
-    if (page === 'characters') {
-      document.getElementById('character-list').appendChild(message);
-    }
-    if (page === 'lightcones') {
-      document.getElementById('lightcone-list').appendChild(message);
-    }
-    if (page === 'relics') {
-      document.getElementById('relic-list').appendChild(message);
-    }
-    if (page === 'teambuilder') {
-      document.getElementById('team-available').appendChild(message);
-    }
+    const errorTargets = {
+      home: 'dashboard-stats',
+      characters: 'character-list',
+      lightcones: 'lightcone-list',
+      relics: 'relic-list',
+      detail: 'detail-content',
+      favorites: 'favorites-content',
+      teambuilder: 'team-available'
+    };
+    document.getElementById(errorTargets[page])?.appendChild(message);
     return;
   }
-
-  buildSearchIndex();
-  setupGlobalSearch();
-  const page = document.body.dataset.page;
 
   if (page === 'home') {
     renderHomePage();
@@ -1163,4 +1194,22 @@ async function initPage() {
   window.__hsrReady = true;
 }
 
+function handleImageError(event) {
+  const image = event.target;
+  if (!(image instanceof HTMLImageElement)) return;
+  if (image.dataset.fallbackSrc) {
+    const fallbackSrc = image.dataset.fallbackSrc;
+    image.removeAttribute('data-fallback-src');
+    image.dataset.fallbackApplied = 'source';
+    image.src = fallbackSrc;
+    return;
+  }
+  if (image.dataset.fallbackApplied === 'logo') return;
+  image.dataset.fallbackApplied = 'logo';
+  image.removeAttribute('srcset');
+  image.src = 'assets/images/logo.png';
+  image.classList.add('image-fallback');
+}
+
+document.addEventListener('error', handleImageError, true);
 document.addEventListener('DOMContentLoaded', initPage);
