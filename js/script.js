@@ -97,11 +97,19 @@ function getStoredFavorites() {
 }
 
 function saveTeam() {
-  localStorage.setItem('hsr-team', JSON.stringify(appState.team));
+  try {
+    localStorage.setItem('hsr-team', JSON.stringify(appState.team));
+  } catch (error) {
+    console.warn('Не удалось сохранить команду в локальном хранилище:', error);
+  }
 }
 
 function saveFavorites() {
-  localStorage.setItem('hsr-favorites', JSON.stringify(appState.favorites));
+  try {
+    localStorage.setItem('hsr-favorites', JSON.stringify(appState.favorites));
+  } catch (error) {
+    console.warn('Не удалось сохранить избранное в локальном хранилище:', error);
+  }
 }
 
 function updateTeamSummary() {
@@ -226,10 +234,38 @@ function toggleFavorite(kind, id) {
   updateFavoritesCount();
 
   if (document.body.dataset.page === 'favorites') renderFavoritesPage();
-  if (document.body.dataset.page === 'home') renderHomeFavorites();
 }
 
 function setupGlobalLayout() {
+  document.querySelectorAll('.brand').forEach((brand) => {
+    brand.replaceChildren();
+    const logoLink = document.createElement('a');
+    logoLink.className = 'brand-mark';
+    logoLink.href = 'index.html';
+    logoLink.setAttribute('aria-label', 'ВИКИ HSR — на главную');
+    logoLink.innerHTML = '<img src="assets/logo.svg" alt="ВИКИ HSR" />';
+    brand.append(logoLink);
+  });
+
+  document.querySelectorAll('img').forEach((image) => {
+    image.addEventListener('error', () => {
+      if (image.dataset.fallbackApplied) return;
+      image.dataset.fallbackApplied = 'true';
+      image.removeAttribute('srcset');
+      image.src = 'assets/logo.svg';
+      image.classList.add('image-fallback');
+    }, { once: true });
+  });
+
+  document.addEventListener('error', (event) => {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || image.dataset.fallbackApplied) return;
+    image.dataset.fallbackApplied = 'true';
+    image.removeAttribute('srcset');
+    image.src = 'assets/logo.svg';
+    image.classList.add('image-fallback');
+  }, true);
+
   const nav = document.querySelector('.nav-menu');
   if (nav) {
     const currentPage = document.body.dataset.page;
@@ -263,19 +299,33 @@ function setupGlobalLayout() {
 
   const main = document.querySelector('.main-panel');
   const pageHeader = main?.querySelector('.page-header');
-  if (!main || !pageHeader || document.getElementById('global-search')) return;
+  if (main && pageHeader && !document.getElementById('global-search')) {
+    const tools = document.createElement('div');
+    tools.className = 'global-tools';
+    tools.innerHTML = `
+      <div class="global-search-wrap">
+        <label for="global-search">Поиск по базе</label>
+        <input id="global-search" type="search" placeholder="Персонаж, конус или набор реликвий..." autocomplete="off" aria-controls="global-search-results" aria-expanded="false" />
+        <div id="global-search-results" class="global-search-results" role="listbox" aria-label="Результаты поиска" hidden></div>
+      </div>
+      <a class="favorites-shortcut" href="favorites.html">Избранное <span id="favorites-count">0</span></a>
+    `;
+    main.insertBefore(tools, pageHeader);
+  }
 
-  const tools = document.createElement('div');
-  tools.className = 'global-tools';
-  tools.innerHTML = `
-    <div class="global-search-wrap">
-      <label for="global-search">Поиск по базе</label>
-      <input id="global-search" type="search" placeholder="Персонаж, конус или набор реликвий..." autocomplete="off" aria-controls="global-search-results" aria-expanded="false" />
-      <div id="global-search-results" class="global-search-results" role="listbox" aria-label="Результаты поиска" hidden></div>
-    </div>
-    <a class="favorites-shortcut" href="favorites.html">Избранное <span id="favorites-count">0</span></a>
-  `;
-  main.insertBefore(tools, pageHeader);
+  if (main && !main.querySelector('.site-footer')) {
+    const footer = document.createElement('footer');
+    footer.className = 'site-footer';
+    footer.innerHTML = `
+      <div>
+        <strong>ВИКИ HSR</strong>
+        <a href="about.html">О проекте</a>
+      </div>
+      <a class="footer-email" href="mailto:nikol.nik618@gmail.com">nikol.nik618@gmail.com</a>
+      <p>Неофициальный учебный фанатский проект, не связанный с HoYoverse.</p>
+    `;
+    main.append(footer);
+  }
 }
 
 function buildSearchIndex() {
@@ -409,14 +459,6 @@ function renderCatalogCard(kind, item) {
 }
 
 function renderHomePage() {
-  const featuredCharacters = appState.data.characters.slice(0, 3);
-  const featuredLightCones = appState.data.lightCones.slice(0, 3);
-  const featuredRelics = appState.data.relicSets.slice(0, 3);
-
-  document.getElementById('featured-characters').innerHTML = featuredCharacters.map((item) => renderCatalogCard('character', item)).join('');
-  document.getElementById('featured-lightcones').innerHTML = featuredLightCones.map((item) => renderCatalogCard('lightcone', item)).join('');
-  document.getElementById('featured-relics').innerHTML = featuredRelics.map((item) => renderCatalogCard('relic', item)).join('');
-
   const stats = document.getElementById('dashboard-stats');
   if (stats) {
     stats.innerHTML = [
@@ -425,20 +467,6 @@ function renderHomePage() {
       ['Наборы реликвий', appState.data.relicSets.length, 'relics.html']
     ].map(([label, total, href]) => `<a class="dashboard-stat" href="${href}"><span>${label}</span><strong>${total}</strong></a>`).join('');
   }
-  renderHomeFavorites();
-}
-
-function renderHomeFavorites() {
-  const section = document.getElementById('home-favorites');
-  const list = document.getElementById('home-favorites-list');
-  if (!section || !list || !appState.data) return;
-  const favorites = appState.favorites.map((key) => {
-    const [kind, id] = key.split(':');
-    const item = getEntity(kind, id);
-    return item ? { kind, item } : null;
-  }).filter(Boolean).slice(0, 6);
-  section.hidden = favorites.length === 0;
-  list.innerHTML = favorites.map(({ kind, item }) => renderCatalogCard(kind, item)).join('');
 }
 
 function renderCharactersPage() {
@@ -913,6 +941,9 @@ function addCharacterToTeam(characterId, preferredIndex = null, replaceCurrent =
   if (targetIndex < 0 || targetIndex >= 4) return;
 
   const existingIndex = appState.team.indexOf(characterId);
+  if (existingIndex !== -1 && !replaceCurrent) {
+    return;
+  }
   if (existingIndex !== -1 && existingIndex !== targetIndex) {
     appState.team[existingIndex] = null;
   }
