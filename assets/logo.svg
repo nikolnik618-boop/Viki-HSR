@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 44" role="img" aria-labelledby="title">
-  <title id="title">ВИКИ HSR</title>
-  <rect x="1" y="1" width="42" height="42" rx="12" fill="#111a2b" stroke="#ffdd7a" stroke-width="2"/>
-  <path d="M11 12h21l-7 20H15l-4-20zm8 7 3 8 3-8" fill="none" stroke="#6fe4ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="22" cy="11" r="3" fill="#ffdd7a"/>
-  <text x="54" y="29" fill="#edf6ff" font-family="Segoe UI,Arial,sans-serif" font-size="20" font-weight="700" letter-spacing="1">ВИКИ HSR</text>
-</svg>
