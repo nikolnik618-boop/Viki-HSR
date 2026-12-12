@@ -252,7 +252,7 @@ function setupGlobalLayout() {
       if (image.dataset.fallbackApplied) return;
       image.dataset.fallbackApplied = 'true';
       image.removeAttribute('srcset');
-      image.src = 'assets/logo.png';
+      image.src = 'assets/images/logo.png';
       image.classList.add('image-fallback');
     }, { once: true });
   });
@@ -262,7 +262,7 @@ function setupGlobalLayout() {
     if (!(image instanceof HTMLImageElement) || image.dataset.fallbackApplied) return;
     image.dataset.fallbackApplied = 'true';
     image.removeAttribute('srcset');
-    image.src = 'assets/logo.png';
+    image.src = 'assets/images/logo.png';
     image.classList.add('image-fallback');
   }, true);
 
