@@ -242,8 +242,8 @@ function setupGlobalLayout() {
     const logoLink = document.createElement('a');
     logoLink.className = 'brand-mark';
     logoLink.href = 'index.html';
-    logoLink.setAttribute('aria-label', 'ВИКИ HSR — на главную');
-    logoLink.innerHTML = '<img src="assets/logo.svg" alt="ВИКИ HSR" />';
+    logoLink.setAttribute('aria-label', 'Honkai: Star Rail — ВИКИ HSR — на главную');
+    logoLink.innerHTML = '<img src="assets/images/logo.png" alt="Honkai: Star Rail — ВИКИ HSR" />';
     brand.append(logoLink);
   });
 
